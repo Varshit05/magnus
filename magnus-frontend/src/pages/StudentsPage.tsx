@@ -4,14 +4,16 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { studentService } from "@/api/services"
+import { studentService, documentService } from "@/api/services"
 import { useToast } from "@/hooks/use-toast"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import * as z from "zod"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
-import { UserPlus, Search, GraduationCap, FilePlus } from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { UserPlus, Search, GraduationCap, FilePlus, FileText, Copy, Download, Check } from "lucide-react"
 import { Link } from 'react-router-dom';
+import type { StudentDTO } from "@/types"
 
 const formSchema = z.object({
   name: z.string().min(1, "Name is required"),
@@ -21,6 +23,8 @@ export const StudentsPage: React.FC = () => {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = React.useState("");
+  const [selectedStudent, setSelectedStudent] = React.useState<StudentDTO | null>(null);
+  const [copiedId, setCopiedId] = React.useState<string | null>(null);
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
@@ -33,6 +37,31 @@ export const StudentsPage: React.FC = () => {
     queryKey: ['students'],
     queryFn: studentService.listAll,
   });
+
+  const { data: studentDocs, isLoading: isDocsLoading } = useQuery({
+    queryKey: ['student-documents', selectedStudent?.id],
+    queryFn: () => documentService.listByStudent(selectedStudent!.id),
+    enabled: !!selectedStudent,
+  });
+
+  const handleCopyId = async (id: string) => {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(id);
+      toast({ title: "Copied", description: "Document ID copied to clipboard." });
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+    } catch {
+      toast({ variant: "destructive", title: "Copy failed", description: "Could not copy ID to clipboard." });
+    }
+  };
+
+  const handleDownload = async (id: string, fileName: string) => {
+    try {
+      await documentService.download(id, fileName);
+    } catch {
+      toast({ variant: "destructive", title: "Download failed", description: "Could not download the document." });
+    }
+  };
 
   const registerMutation = useMutation({
     mutationFn: studentService.register,
@@ -140,11 +169,21 @@ export const StudentsPage: React.FC = () => {
                   </TableRow>
                 ) : (
                   filteredStudents?.map((student) => (
-                    <TableRow key={student.id} className="hover:bg-accent/30 transition-colors">
+                    <TableRow
+                      key={student.id}
+                      onClick={() => setSelectedStudent(student)}
+                      className="hover:bg-accent/30 transition-colors cursor-pointer"
+                    >
                       <TableCell className="font-mono text-[10px] text-muted-foreground">{student.id.substring(0, 8)}...</TableCell>
                       <TableCell className="font-medium">{student.name}</TableCell>
                       <TableCell className="text-right">
-                        <Button asChild variant="ghost" size="sm" className="hover:text-primary">
+                        <Button
+                          asChild
+                          variant="ghost"
+                          size="sm"
+                          className="hover:text-primary"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <Link to={`/upload?studentId=${student.id}`}>
                             <FilePlus className="w-4 h-4 mr-2" />
                             Issue Document
@@ -159,6 +198,77 @@ export const StudentsPage: React.FC = () => {
           </div>
         </CardContent>
       </Card>
+
+      <Dialog open={!!selectedStudent} onOpenChange={(open) => !open && setSelectedStudent(null)}>
+        <DialogContent className="max-w-2xl bg-card border-border">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileText className="w-5 h-5 text-primary" />
+              Issued Documents — {selectedStudent?.name}
+            </DialogTitle>
+            <DialogDescription className="font-mono text-xs">
+              Student ID: {selectedStudent?.id}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
+            {isDocsLoading ? (
+              <p className="text-sm text-muted-foreground text-center py-6 animate-pulse">
+                Loading issued documents...
+              </p>
+            ) : !studentDocs || studentDocs.length === 0 ? (
+              <div className="text-center py-8 space-y-3">
+                <p className="text-sm text-muted-foreground">No documents issued for this student yet.</p>
+                {selectedStudent && (
+                  <Button asChild size="sm">
+                    <Link to={`/upload?studentId=${selectedStudent.id}`}>
+                      <FilePlus className="w-4 h-4 mr-2" />
+                      Issue First Document
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            ) : (
+              studentDocs.map((doc) => (
+                <div
+                  key={doc.id}
+                  className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3 rounded-lg border border-border bg-background/40"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-sm font-medium truncate">{doc.fileName}</p>
+                    <p className="text-xs font-mono text-muted-foreground break-all">{doc.id}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Issued: {new Date(doc.issueDate).toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleCopyId(doc.id)}
+                    >
+                      {copiedId === doc.id ? (
+                        <Check className="w-4 h-4 mr-1 text-green-500" />
+                      ) : (
+                        <Copy className="w-4 h-4 mr-1" />
+                      )}
+                      {copiedId === doc.id ? "Copied" : "Copy ID"}
+                    </Button>
+                    <Button
+                      variant="default"
+                      size="sm"
+                      onClick={() => handleDownload(doc.id, doc.fileName)}
+                    >
+                      <Download className="w-4 h-4 mr-1" />
+                      Download
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

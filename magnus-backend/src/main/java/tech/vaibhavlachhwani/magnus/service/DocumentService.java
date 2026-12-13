@@ -7,6 +7,8 @@ import tech.vaibhavlachhwani.magnus.repository.DocumentRepository;
 import tech.vaibhavlachhwani.magnus.repository.StudentRepository;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -39,5 +41,13 @@ public class DocumentService {
                 .build();
 
         return documentRepository.save(doc);
+    }
+
+    public List<Document> getDocumentsByStudent(UUID studentId) {
+        return documentRepository.findByStudentIdOrderByIssueDateDesc(studentId);
+    }
+
+    public Optional<Document> getDocumentById(UUID documentId) {
+        return documentRepository.findById(documentId);
     }
 }
