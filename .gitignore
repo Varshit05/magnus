@@ -1,0 +1,4 @@
+magnus-ml-venv/
+__pycache__/
+*.pyc
+magnus-ml/weights/*.pt

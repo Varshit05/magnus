@@ -1,15 +1,21 @@
 package tech.vaibhavlachhwani.magnus.controller;
 
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.multipart.MultipartFile;
 import tech.vaibhavlachhwani.magnus.crypto.HashService;
 import tech.vaibhavlachhwani.magnus.dto.DocumentDTO;
 import tech.vaibhavlachhwani.magnus.dto.VerificationResultDTO;
 import tech.vaibhavlachhwani.magnus.model.Document;
+import tech.vaibhavlachhwani.magnus.service.FileStorageService;
+import tech.vaibhavlachhwani.magnus.service.MlAnalysisClient;
 import tech.vaibhavlachhwani.magnus.service.VerificationService;
 
 import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,10 +24,19 @@ import java.util.UUID;
 public class VerificationController {
     private final HashService hashService;
     private final VerificationService verificationService;
+    private final FileStorageService fileStorageService;
+    private final MlAnalysisClient mlAnalysisClient;
 
-    public VerificationController(HashService hashService, VerificationService verificationService) {
+    public VerificationController(
+            HashService hashService,
+            VerificationService verificationService,
+            FileStorageService fileStorageService,
+            MlAnalysisClient mlAnalysisClient
+    ) {
         this.hashService = hashService;
         this.verificationService = verificationService;
+        this.fileStorageService = fileStorageService;
+        this.mlAnalysisClient = mlAnalysisClient;
     }
 
     @PostMapping()
@@ -45,6 +60,45 @@ public class VerificationController {
                     .status("NOT AUTHENTIC")
                     .message("The document could not be verified or has been forged.")
                     .build());
+        }
+    }
+
+    @PostMapping("/analyze")
+    public ResponseEntity<?> analyzeDocument(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "documentId", required = false) UUID documentId
+    ) throws IOException {
+        byte[] suspectBytes = file.getBytes();
+        String suspectFilename = file.getOriginalFilename();
+
+        try {
+            String resultJson;
+            if (documentId != null) {
+                Optional<Document> docOpt = verificationService.verifyById(documentId);
+                if (docOpt.isEmpty()) {
+                    return ResponseEntity.status(404).body(Map.of(
+                            "message", "No reference document found with the provided ID."
+                    ));
+                }
+                Document refDoc = docOpt.get();
+                byte[] refBytes = fileStorageService.readFile(Path.of(refDoc.getFilePath()));
+                resultJson = mlAnalysisClient.compareWithReference(
+                        refBytes,
+                        refDoc.getFileName(),
+                        suspectBytes,
+                        suspectFilename
+                );
+            } else {
+                resultJson = mlAnalysisClient.analyzeBlind(suspectBytes, suspectFilename);
+            }
+
+            return ResponseEntity.ok()
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(resultJson);
+        } catch (RestClientException ex) {
+            return ResponseEntity.status(503).body(Map.of(
+                    "message", "ML analysis service is currently unavailable. Core HMAC verification is unaffected."
+            ));
         }
     }
 

@@ -6,25 +6,49 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useMutation } from "@tanstack/react-query"
 import { verificationService } from "@/api/services"
 import { useToast } from "@/hooks/use-toast"
-import { ShieldCheck, Search, FileSearch, CheckCircle2, XCircle, Info, Calendar, Hash } from "lucide-react"
-import type { VerificationResultDTO, DocumentDTO } from "@/types"
+import { Badge } from "@/components/ui/badge"
+import { ShieldCheck, Search, FileSearch, CheckCircle2, XCircle, Info, Calendar, Hash, ScanSearch, AlertTriangle } from "lucide-react"
+import type { VerificationResultDTO, DocumentDTO, MlAnalysisResponseDTO } from "@/types"
 
 export const VerifyPage: React.FC = () => {
   const { toast } = useToast();
   const [docId, setDocId] = React.useState("");
+  const [referenceDocId, setReferenceDocId] = React.useState("");
   const [file, setFile] = React.useState<File | null>(null);
   const [verifyResult, setVerifyResult] = React.useState<VerificationResultDTO | null>(null);
   const [docDetails, setDocDetails] = React.useState<DocumentDTO | null>(null);
+  const [analysisResult, setAnalysisResult] = React.useState<MlAnalysisResponseDTO | null>(null);
+  const [showHeatmap, setShowHeatmap] = React.useState(true);
 
   const verifyFileMutation = useMutation({
     mutationFn: (file: File) => verificationService.verifyByFile(file),
     onSuccess: (data) => {
       setVerifyResult(data);
+      setAnalysisResult(null);
       if (data.authentic) {
         toast({ title: "Verification Passed", description: "This document is authentic." });
       } else {
         toast({ variant: "destructive", title: "Verification Failed", description: data.message });
       }
+    },
+  });
+
+  const analyzeMutation = useMutation({
+    mutationFn: ({ file, refId }: { file: File; refId?: string }) =>
+      verificationService.analyzeForgery(file, refId),
+    onSuccess: (data) => {
+      setAnalysisResult(data);
+      setShowHeatmap(true);
+      toast({
+        title: "Forgery Analysis Complete",
+        description: data.suspected_tamper
+          ? `Detected potential tampering (${data.mode} mode).`
+          : "No strong visual anomalies detected.",
+      });
+    },
+    onError: (err: any) => {
+      const msg = err?.response?.data?.message || "Could not run ML analysis.";
+      toast({ variant: "destructive", title: "Analysis Unavailable", description: msg });
     },
   });
 
@@ -46,11 +70,21 @@ export const VerifyPage: React.FC = () => {
       setFile(e.target.files[0]);
       setVerifyResult(null);
       setDocDetails(null);
+      setAnalysisResult(null);
     }
   };
 
   const handleVerifyFile = () => {
     if (file) verifyFileMutation.mutate(file);
+  };
+
+  const handleAnalyzeForgery = () => {
+    if (file) {
+      analyzeMutation.mutate({
+        file,
+        refId: referenceDocId.trim() || undefined,
+      });
+    }
   };
 
   const handleVerifyId = () => {
@@ -93,6 +127,8 @@ export const VerifyPage: React.FC = () => {
                   if (e.dataTransfer.files && e.dataTransfer.files[0]) {
                     setFile(e.dataTransfer.files[0]);
                     setVerifyResult(null);
+                    setDocDetails(null);
+                    setAnalysisResult(null);
                   }
                 }}
               >
@@ -190,12 +226,132 @@ export const VerifyPage: React.FC = () => {
                     <CardDescription className="text-red-500/70">No matching record or modified content</CardDescription>
                   </div>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-4">
                   <p className="text-sm font-medium">{verifyResult.message}</p>
+
+                  {file && (
+                    <div className="pt-3 border-t border-red-500/20 space-y-3">
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <Input
+                          placeholder="Optional: Reference Document UUID (for higher-accuracy diff)"
+                          value={referenceDocId}
+                          onChange={(e) => setReferenceDocId(e.target.value)}
+                          className="bg-background/60"
+                        />
+                        <Button
+                          variant="outline"
+                          onClick={handleAnalyzeForgery}
+                          disabled={analyzeMutation.isPending}
+                          className="shrink-0"
+                        >
+                          <ScanSearch className="w-4 h-4 mr-2" />
+                          {analyzeMutation.isPending ? "Analyzing..." : "Analyze Forged Regions"}
+                        </Button>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Leave the UUID blank for blind forensic analysis (ELA + noise residual), or enter the issued Document UUID to compare directly against the stored original.
+                      </p>
+                    </div>
+                  )}
                 </CardContent>
              </Card>
            )}
         </div>
+      )}
+
+      {analysisResult && (
+        <Card className="border-amber-500/40 bg-card shadow-xl animate-in fade-in slide-in-from-bottom-4 duration-500">
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-full bg-amber-500/15">
+                <AlertTriangle className="w-6 h-6 text-amber-500" />
+              </div>
+              <div>
+                <CardTitle className="text-lg">Forgery Localization Report</CardTitle>
+                <CardDescription>{analysisResult.disclaimer}</CardDescription>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline">Mode: {analysisResult.mode}</Badge>
+              <Badge variant={analysisResult.suspected_tamper ? "destructive" : "secondary"}>
+                Confidence: {Math.round(analysisResult.confidence * 100)}%
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            {analysisResult.signals.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {analysisResult.signals.map((sig) => (
+                  <Badge key={sig} variant="secondary" className="font-mono text-xs">
+                    {sig}
+                  </Badge>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                size="sm"
+                variant={showHeatmap ? "default" : "outline"}
+                onClick={() => setShowHeatmap(true)}
+              >
+                Heatmap Overlay
+              </Button>
+              <Button
+                size="sm"
+                variant={!showHeatmap ? "default" : "outline"}
+                onClick={() => setShowHeatmap(false)}
+              >
+                {analysisResult.mode === "reference" ? "Stored Original" : "Original Page"}
+              </Button>
+            </div>
+
+            {analysisResult.pages.map((p) => (
+              <div key={p.page} className="space-y-3 border border-border rounded-lg p-4 bg-background/30">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-semibold">Page {p.page}</span>
+                  <div className="flex items-center gap-3 text-muted-foreground">
+                    {typeof p.text_similarity === "number" && (
+                      <span>Text similarity: {Math.round(p.text_similarity * 100)}%</span>
+                    )}
+                    <span>Score: {Math.round(p.score * 100)}%</span>
+                  </div>
+                </div>
+
+                <div className="overflow-auto rounded-md border border-border bg-black/20">
+                  <img
+                    src={showHeatmap ? p.heatmap_data_uri : p.original_data_uri}
+                    alt={`Page ${p.page} ${showHeatmap ? "tamper heatmap" : "original"}`}
+                    className="w-full h-auto max-h-[600px] object-contain mx-auto"
+                  />
+                </div>
+
+                {p.regions.length > 0 ? (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {p.regions.map((r, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between p-2.5 rounded-md border border-red-500/20 bg-red-500/5 text-xs"
+                      >
+                        <div>
+                          <p className="font-medium">{r.area_label.replaceAll("_", " ")}</p>
+                          <p className="text-muted-foreground font-mono">
+                            x:{r.x}, y:{r.y} ({r.w}×{r.h})
+                          </p>
+                        </div>
+                        <Badge variant="destructive">{Math.round(r.score * 100)}%</Badge>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No localized suspicious regions exceeded the display threshold on this page.
+                  </p>
+                )}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
       )}
     </div>
   )

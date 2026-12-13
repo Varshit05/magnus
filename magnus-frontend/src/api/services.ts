@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { StudentDTO, DocumentDTO, VerificationResultDTO } from '@/types';
+import type { StudentDTO, DocumentDTO, VerificationResultDTO, MlAnalysisResponseDTO } from '@/types';
 
 export const studentService = {
   register: async (name: string): Promise<StudentDTO> => {
@@ -48,6 +48,20 @@ export const verificationService = {
   },
   getById: async (id: string): Promise<DocumentDTO> => {
     const response = await apiClient.get<DocumentDTO>(`/verify/${id}`);
+    return response.data;
+  },
+  analyzeForgery: async (file: File, documentId?: string): Promise<MlAnalysisResponseDTO> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (documentId && documentId.trim()) {
+      formData.append('documentId', documentId.trim());
+    }
+
+    const response = await apiClient.post<MlAnalysisResponseDTO>('/verify/analyze', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
     return response.data;
   },
   checkHealth: async (): Promise<string> => {
